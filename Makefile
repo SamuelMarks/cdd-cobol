@@ -107,7 +107,7 @@ test: build-tools build-sdk build-cli
 coverage: build-tools build-cli
 	@bash scripts/run-coverage.sh
 
-check-all: check-git-policy doc-check type-check build-sdk build-cli test coverage
+check-all: lint build-sdk build-cli test coverage
 
 clean:
-	rm -rf build bin ./*.gcda ./*.gcno ./*.c ./*.c.h ./*.c.l.h ./*.i
+	rm -rf build bin .coverage .coverage.* ./*.gcda ./*.gcno ./*.c ./*.c.h ./*.c.l.h ./*.i

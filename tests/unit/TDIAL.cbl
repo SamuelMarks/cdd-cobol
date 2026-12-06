@@ -134,6 +134,14 @@
            IF CDD-DLR-HAS-UTF8 NOT = 1 OR CDD-DLR-HAS-JSON-VERB NOT = 1
                ADD 1 TO WS-FAILS
                END-ADD
+           END-IF
+           MOVE "COBOL-61 Extended" TO CDD-DLR-WORD
+           MOVE 17 TO CDD-DLR-WORD-LEN
+           CALL "CDDDIAL" USING CDD-DIAL-REQ CDD-ERROR
+           END-CALL
+           IF NOT CDD-OK OR CDD-DLR-DIALECT NOT = 3
+               ADD 1 TO WS-FAILS
+               END-ADD
            END-IF.
       * @paragraph TEST-RESERVED-ERA-MATRIX Test core & era keywords.
        TEST-RESERVED-ERA-MATRIX.

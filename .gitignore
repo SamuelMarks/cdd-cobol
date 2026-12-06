@@ -102,7 +102,9 @@ log.0000*
 *.profdata
 default.profraw
 
-# LCOV & HTML coverage reports
+# LCOV, Python coverage.py & HTML coverage reports
+.coverage
+.coverage.*
 coverage.info
 raw.info
 lcov.info

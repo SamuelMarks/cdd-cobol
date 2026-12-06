@@ -1,9 +1,58 @@
 minimum_pre_commit_version: '3.2.0'
+default_install_hook_types:
+  - pre-commit
 default_stages:
   - pre-commit
 fail_fast: false
 
 repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: check-merge-conflict
+      - id: check-case-conflict
+      - id: check-symlinks
+      - id: destroyed-symlinks
+      - id: check-yaml
+      - id: check-json
+      - id: check-executables-have-shebangs
+      - id: check-shebang-scripts-are-executable
+      - id: detect-private-key
+      - id: mixed-line-ending
+        args: ['--fix=lf']
+        exclude: '(\.crlf$|^tests/fixtures/)'
+      - id: end-of-file-fixer
+        exclude: '(\.(stdin|stdout|stderr|crlf)$|^tests/fixtures/)'
+      - id: trailing-whitespace
+        args: ['--markdown-linebreak-ext=md']
+        exclude: '(\.(stdin|stdout|stderr|crlf)$|^tests/fixtures/)'
+
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.17.0
+    hooks:
+      - id: ruff-check
+        name: Lint Python scripts (PyPI ruff)
+        args: ['--select=E,F,W,I,B', '--ignore=E501']
+      - id: ruff-format
+        name: Check Python formatting (PyPI ruff-format)
+        args: ['--check']
+
+  - repo: https://github.com/shellcheck-py/shellcheck-py
+    rev: v0.11.0.1
+    hooks:
+      - id: shellcheck
+        name: Lint shell scripts (PyPI shellcheck-py)
+        args: ['--severity=style']
+
+  - repo: https://github.com/adrienverge/yamllint
+    rev: v1.35.1
+    hooks:
+      - id: yamllint
+        name: Lint YAML configs & workflows (PyPI yamllint)
+        args:
+          - '-d'
+          - '{extends: default, rules: {document-start: disable, line-length: disable, truthy: {check-keys: false}}}'
+
   - repo: local
     hooks:
       - id: format-fix
@@ -40,7 +89,7 @@ repos:
 
       - id: test
         name: Run tests and 100% coverage gate
-        description: Execute all unit, 10-dialect, sync, and CLI test suites plus 100% function/line/branch coverage.
+        description: Execute all unit, 10-dialect, sync, CLI, and Python test suites plus 100% function/line/branch coverage.
         entry: make test coverage
         language: system
         pass_filenames: false

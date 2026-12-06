@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# @file scripts/check-git-policy.sh
+# @brief Enforce repository git policy prohibiting remote push references.
 set -euo pipefail
 
 PATTERN="git"" push"

@@ -72,6 +72,8 @@
                WHEN "COBOL-61"
                    MOVE 2 TO CDD-DLR-DIALECT
                WHEN "COBOL61EXT"
+               WHEN "COBOL61 EXTENDED"
+               WHEN "COBOL-61 EXTENDED"
                WHEN "COBOL-61-EXTENDED"
                    MOVE 3 TO CDD-DLR-DIALECT
                WHEN "COBOL65"
