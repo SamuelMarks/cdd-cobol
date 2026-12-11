@@ -42,6 +42,7 @@ IGNORED_TOP_DIRS = frozenset(
         "out",
         "pkg",
         "release",
+        "release-assets",
         "stage",
         "target",
         "__pycache__",

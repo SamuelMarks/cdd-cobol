@@ -1,3 +1,8 @@
+# @file .github/workflows/ci.yml
+# @brief Continuous Integration, Cross-Platform Testing, 100% Doc/Test Coverage
+#        Enforcement, and Multi-Platform GitHub Release Pipeline for cdd-cobol
+#        across COBOL-60 through COBOL-2023.
+
 name: CI & Release
 
 on:
@@ -12,6 +17,12 @@ on:
       - main
       - master
   workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Optional tag name (e.g. v1.0.0) for manual release packaging dry-run'
+        required: false
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -26,8 +37,8 @@ defaults:
 
 jobs:
   # ============================================================================
-  # 1. Lint: Policy, Formatting, Shell/JSON/YAML Linting, Strict Compiler,
-  #          100% Documentation Coverage & Strong-Typing Static Analysis
+  # 1. Lint: Policy, Formatting, Workflow/Shell/JSON/YAML/Markdown Linting,
+  #          Strict Compiler, 100% Documentation Coverage & Strong Typing
   # ============================================================================
   lint:
     name: Lint & Static Checks
@@ -37,11 +48,21 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7
 
-      - name: Install GnuCOBOL and linting toolchains
+      - name: Install GnuCOBOL, actionlint, and Python linting toolchains
         run: |
           set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential gnucobol jq python3 python3-coverage python3-mypy python3-yaml shellcheck yamllint
+          sudo apt-get install -y --no-install-recommends \
+            build-essential curl gnucobol jq python3 python3-pip python3-venv \
+            shellcheck yamllint
+          python3 -m venv "${RUNNER_TEMP}/ci-venv"
+          "${RUNNER_TEMP}/ci-venv/bin/python" -m pip install --upgrade pip \
+            coverage mypy pyyaml ruff
+          echo "${RUNNER_TEMP}/ci-venv/bin" >> "${GITHUB_PATH}"
+          act_dir="${RUNNER_TEMP}/actionlint-bin"
+          mkdir -p "${act_dir}"
+          bash <(curl -fsSL "https://raw.githubusercontent.com/rhysd/actionlint/main/scripts/download-actionlint.bash") latest "${act_dir}"
+          echo "${act_dir}" >> "${GITHUB_PATH}"
           cobc --version
           shellcheck --version
           yamllint --version
@@ -112,13 +133,20 @@ jobs:
           print(f"[OK] Verified formatting & encoding across {checked} tracked files.")
           PY
 
+      - name: Lint GitHub Actions workflows and YAML configs (actionlint & yamllint)
+        run: |
+          set -euo pipefail
+          actionlint -color .github/workflows/*.yml
+          yamllint -d "{extends: default, rules: {document-start: disable, line-length: disable, truthy: {check-keys: false}}}" \
+            .github/workflows/ .pre-commit-config.yaml
+
       - name: Lint shell scripts (ShellCheck)
         run: shellcheck --severity=style scripts/*.sh
 
       - name: Verify canonical code formatting (format-code.py --check)
         run: python3 scripts/format-code.py --check
 
-      - name: Enforce 100% Python doc/annotation coverage & config validation
+      - name: Enforce 100% Python doc/type coverage, Ruff, mypy, Markdown & config gates
         run: python3 scripts/check-python-quality.py
 
       - name: Validate JSON and JSON Schema files
@@ -126,15 +154,11 @@ jobs:
           set -euo pipefail
           count=0
           while IFS= read -r jf; do
-            [ -z "$jf" ] && continue
-            jq empty "$jf"
+            [ -z "${jf}" ] && continue
+            jq empty "${jf}"
             count=$((count + 1))
           done < <(git ls-files '*.json')
           echo "[OK] Validated ${count} JSON file(s)."
-
-      - name: Lint GitHub Actions and pre-commit YAML configs (yamllint)
-        run: |
-          yamllint -d "{extends: default, rules: {document-start: disable, line-length: disable, truthy: {check-keys: false}}}" .github/workflows/ .pre-commit-config.yaml
 
       - name: Compile SDK, CLI, and tools under strict COBOL-85 warning gates
         run: make build-tools build-sdk build-cli
@@ -149,8 +173,8 @@ jobs:
         run: make type-check
 
   # ============================================================================
-  # 2. Test: Cross-Platform Unit/Dialect/Sync/CLI Tests, 100% Coverage Gate,
-  #          and Release Artifact Staging (on v* tags)
+  # 2. Test: Cross-Platform Unit/Dialect/Sync/CLI/Python Tests, 100% Coverage
+  #          Gate, and Release Artifact Staging (on v* tags or manual dry-run)
   # ============================================================================
   test:
     name: Test (${{ matrix.target }})
@@ -178,20 +202,27 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential gnucobol lcov python3 python3-coverage
+          sudo apt-get install -y --no-install-recommends \
+            build-essential gnucobol lcov python3 python3-coverage
           cobc --version
           lcov --version
 
-      - name: Install GnuCOBOL & LCOV (macOS)
+      - name: Install GnuCOBOL, LCOV & Python coverage (macOS)
         if: runner.os == 'macOS'
         env:
           HOMEBREW_NO_AUTO_UPDATE: '1'
           HOMEBREW_NO_INSTALL_CLEANUP: '1'
+          RUN_COV: ${{ matrix.run_coverage }}
         run: |
           set -euo pipefail
           for formula in gnucobol lcov; do
             brew list --versions "${formula}" >/dev/null 2>&1 || brew install "${formula}"
           done
+          if [ "${RUN_COV}" = "true" ]; then
+            python3 -m venv "${RUNNER_TEMP}/ci-venv"
+            "${RUNNER_TEMP}/ci-venv/bin/python" -m pip install --upgrade pip coverage
+            echo "${RUNNER_TEMP}/ci-venv/bin" >> "${GITHUB_PATH}"
+          fi
           cobc --version
           lcov --version
 
@@ -204,11 +235,13 @@ jobs:
           ./bin/cdd-cobol --version
           ./bin/cdd-cobol --help
 
-      - name: Run unit, 10-dialect, sync, and CLI test suites
+      - name: Run unit, 10-dialect, sync, CLI, and Python test suites
         run: make test
 
       - name: Enforce 100% function, line, and branch coverage
         if: matrix.run_coverage
+        env:
+          CDD_REQUIRE_PYCOV: '1'
         run: make coverage
 
       - name: Verify README.md '% test coverage' shield is up to date
@@ -226,13 +259,19 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
-      - name: Package release archive for ${{ matrix.target }}
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Package release archive & standalone CLI for ${{ matrix.target }}
+        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.tag != '')
         env:
-          TAG_NAME: ${{ github.ref_name }}
+          INPUT_TAG: ${{ inputs.tag }}
           TARGET: ${{ matrix.target }}
         run: |
           set -euo pipefail
+          if [[ "${GITHUB_REF:-}" == refs/tags/v* ]]; then
+            TAG_NAME="${GITHUB_REF#refs/tags/}"
+          else
+            TAG_NAME="${INPUT_TAG}"
+          fi
+
           make clean
           make build-tools build-sdk build-cli
 
@@ -251,7 +290,7 @@ jobs:
           cp include/*.cpy "${STAGE_ROOT}/include/"
           cp src/include/*.cpy "${STAGE_ROOT}/include/"
 
-          for doc_file in LICENSE LICENSE-APACHE LICENSE-MIT LICENSE.md COPYING NOTICE README.md TODO_PLAN.md; do
+          for doc_file in LICENSE LICENSE-APACHE LICENSE-MIT README.md ARCHITECTURE.md USAGE.md; do
             if [ -f "${doc_file}" ]; then
               cp "${doc_file}" "${STAGE_ROOT}/"
             fi
@@ -259,31 +298,34 @@ jobs:
 
           mkdir -p dist/release
           ARCHIVE_NAME="${PKG_DIR}.tar.gz"
+          CLI_ASSET="cdd-cobol-${TAG_NAME}-${TARGET}"
           tar -C dist -czf "dist/release/${ARCHIVE_NAME}" "${PKG_DIR}"
+          cp "${STAGE_ROOT}/bin/cdd-cobol" "dist/release/${CLI_ASSET}"
+          chmod 0755 "dist/release/${CLI_ASSET}"
 
           (
             cd dist/release
-            if command -v sha256sum >/dev/null 2>&1; then
-              sha256sum "${ARCHIVE_NAME}" > "${ARCHIVE_NAME}.sha256"
-            else
-              shasum -a 256 "${ARCHIVE_NAME}" > "${ARCHIVE_NAME}.sha256"
-            fi
+            for asset in "${ARCHIVE_NAME}" "${CLI_ASSET}"; do
+              if command -v sha256sum >/dev/null 2>&1; then
+                sha256sum "${asset}" > "${asset}.sha256"
+              else
+                shasum -a 256 "${asset}" > "${asset}.sha256"
+              fi
+            done
           )
           ls -lh dist/release/
 
       - name: Upload staged release artifact (${{ matrix.target }})
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.tag != '')
         uses: actions/upload-artifact@v7
         with:
           name: release-dist-${{ matrix.target }}
-          path: |
-            dist/release/*.tar.gz
-            dist/release/*.sha256
+          path: dist/release/*
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 14
 
   # ============================================================================
-  # 3. Release: Publish Multi-Platform Archives & Checksums to GitHub Releases
+  # 3. Release: Publish Multi-Platform Archives, Binaries & Checksums to GitHub
   #             Triggered strictly on tags beginning with 'v' (e.g. v1.0.0)
   # ============================================================================
   release:
@@ -309,7 +351,16 @@ jobs:
           set -euo pipefail
           cd release-assets
           sha256sum -c ./*.sha256
-          sha256sum ./*.tar.gz | sort -k2 > SHA256SUMS.txt
+          rm -f SHA256SUMS.txt
+          for asset in *; do
+            case "${asset}" in
+              *.sha256|SHA256SUMS.txt) continue ;;
+            esac
+            if [ -f "${asset}" ]; then
+              sha256sum "${asset}" >> SHA256SUMS.txt
+            fi
+          done
+          sort -k2 -o SHA256SUMS.txt SHA256SUMS.txt
           cat SHA256SUMS.txt
 
       - name: Publish release to GitHub Releases
@@ -321,6 +372,6 @@ jobs:
           prerelease: ${{ contains(github.ref_name, '-') }}
           fail_on_unmatched_files: true
           files: |
-            release-assets/*.tar.gz
+            release-assets/cdd-cobol-*
             release-assets/*.sha256
             release-assets/SHA256SUMS.txt

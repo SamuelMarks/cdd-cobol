@@ -11,6 +11,7 @@
 /out/
 /pkg/
 /release/
+/release-assets/
 /stage/
 /target/
 
@@ -105,9 +106,13 @@ default.profraw
 # LCOV, Python coverage.py & HTML coverage reports
 .coverage
 .coverage.*
+*.info
 coverage.info
 raw.info
 lcov.info
+coverage.json
+coverage.xml
+UNDERCOVERED.md
 coverage/
 coverage-html/
 htmlcov/
@@ -273,5 +278,12 @@ venv/
 .pytest_cache/
 .ruff_cache/
 .mypy_cache/
+.hypothesis/
+.tox/
+.nox/
+.eggs/
+*.egg-info/
+.cache/
+.clangd/
 node_modules/
 npm-debug.log*

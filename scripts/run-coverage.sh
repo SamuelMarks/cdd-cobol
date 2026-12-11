@@ -204,6 +204,9 @@ if [[ -d tests/python ]]; then
         COVERAGE_FILE=build/cov/.coverage.py python3 -m coverage report --show-missing --fail-under=100
         COVERAGE_FILE=build/cov/.coverage.py python3 -m coverage json -o build/cov/pycov.json >/dev/null
         python3 scripts/check-python-quality.py --verify-fn-coverage build/cov/pycov.json
+    elif [[ "${CDD_REQUIRE_PYCOV:-0}" == "1" ]]; then
+        echo "ERROR: python3 coverage module is required when CDD_REQUIRE_PYCOV=1" >&2
+        exit 1
     else
         python3 -m unittest discover -s tests/python -p 'test_*.py'
     fi

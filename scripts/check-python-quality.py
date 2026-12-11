@@ -5,8 +5,8 @@
 @module cdd_cobol_check_python_quality
 @brief Self-contained AST verifier enforcing 100% Python documentation coverage
 (file, module, class, function, argument, return), explicit type annotations,
-JSON/YAML repository configuration validity, Ruff/mypy checks, and 100% Python
-function/line/branch test coverage.
+JSON/YAML repository configuration validity, root Markdown link/anchor/CI-badge
+integrity, Ruff/mypy checks, and 100% Python function/line/branch test coverage.
 """
 
 from __future__ import annotations
@@ -36,6 +36,20 @@ class PythonQualityError(enum.IntEnum):
     RUFF_LINT_FAILED = 3
     MYPY_TYPE_FAILED = 4
     FN_COVERAGE_FAILED = 5
+    MARKDOWN_DOCS_FAILED = 6
+
+
+ROOT_MARKDOWN_FILES: Tuple[str, ...] = (
+    "README.md",
+    "ARCHITECTURE.md",
+    "USAGE.md",
+)
+
+README_CI_BADGE: str = (
+    "[![CI & Release]"
+    "(https://github.com/SamuelMarks/cdd-cobol/actions/workflows/ci.yml/badge.svg)]"
+    "(https://github.com/SamuelMarks/cdd-cobol/actions/workflows/ci.yml)"
+)
 
 
 IGNORED_DIRS = frozenset(
@@ -47,6 +61,7 @@ IGNORED_DIRS = frozenset(
         "out",
         "pkg",
         "release",
+        "release-assets",
         "stage",
         "target",
         "__pycache__",
@@ -82,7 +97,7 @@ def collect_python_files(root: pathlib.Path) -> List[pathlib.Path]:
         if not base.is_dir():
             continue
         for p in sorted(base.rglob("*.py")):
-            if not any(part in IGNORED_DIRS for part in p.relative_to(root).parts):
+            if IGNORED_DIRS.isdisjoint(p.relative_to(root).parts):
                 found.append(p)
     return found
 
@@ -117,11 +132,14 @@ def param_is_documented(docstring: str, param_name: str) -> bool:
     """
     escaped = re.escape(param_name)
     patterns = (
-        rf"(?m)^[   ]*\*{{0,2}}{escaped}[   ]*(?:\([^)]*\))?[   ]*:",
-        rf":param[  ]+{escaped}\b",
-        rf"@param(?:\[[a-z,]+\])?[  ]+{escaped}\b",
+        rf"(?m)^[ \t]*\*{{0,2}}{escaped}[ \t]*(?:\([^)]*\))?[ \t]*:",
+        rf":param[ \t]+{escaped}\b",
+        rf"@param(?:\[[a-z,]+\])?[ \t]+{escaped}\b",
     )
-    return any(re.search(pat, docstring) is not None for pat in patterns)
+    for pat in patterns:
+        if re.search(pat, docstring) is not None:
+            return True
+    return False
 
 
 def return_needs_doc(node: FuncNode) -> bool:
@@ -233,7 +251,7 @@ def validate_configs(root: pathlib.Path) -> PythonQualityError:
         if not p.is_file():
             continue
         rel = p.relative_to(root)
-        if any(part in IGNORED_DIRS for part in rel.parts):
+        if not IGNORED_DIRS.isdisjoint(rel.parts):
             continue
         if rel.suffix == ".json":
             try:
@@ -272,6 +290,81 @@ def validate_configs(root: pathlib.Path) -> PythonQualityError:
         )
     else:
         print(f"[OK] Validated {json_count} JSON file(s).")
+    return PythonQualityError.OK
+
+
+def gh_slug(text: str) -> str:
+    """Compute a GitHub-compatible Markdown heading anchor slug.
+
+    Args:
+        text: Raw Markdown heading text without leading `#` markers.
+
+    Returns:
+        Lowercase hyphenated GitHub heading slug.
+    """
+    cleaned = re.sub(r"`", "", text.strip())
+    cleaned = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", cleaned).lower()
+    cleaned = re.sub(r"[^\w\s-]", "", cleaned)
+    return re.sub(r" ", "-", cleaned)
+
+
+def verify_markdown_docs(root: pathlib.Path) -> PythonQualityError:
+    """Verify root Markdown files, CI badge, code fences, links, and anchors.
+
+    Args:
+        root: Repository root directory.
+
+    Returns:
+        `PythonQualityError.OK` when all root Markdown checks pass, else
+        `PythonQualityError.MARKDOWN_DOCS_FAILED`.
+    """
+    errors: List[str] = []
+    for fname in ROOT_MARKDOWN_FILES:
+        fpath = root / fname
+        if not fpath.is_file():
+            errors.append(f"{fname}: missing root documentation file")
+            continue
+        content = fpath.read_text(encoding="utf-8")
+        if fname == "README.md" and README_CI_BADGE not in content:
+            errors.append(f"{fname}: missing CI & Release workflow badge")
+        lines = content.splitlines()
+        slugs: Set[str] = set()
+        in_code = False
+        for line in lines:
+            if line.strip().startswith("```"):
+                in_code = not in_code
+                continue
+            if not in_code:
+                heading = re.match(r"^#{1,6}\s+(.+)$", line)
+                if heading is not None:
+                    slugs.add(gh_slug(heading.group(1)))
+        if in_code:
+            errors.append(f"{fname}: unclosed fenced code block")
+        in_code = False
+        for idx, line in enumerate(lines, 1):
+            if line.strip().startswith("```"):
+                in_code = not in_code
+                continue
+            if in_code:
+                continue
+            for match in re.finditer(r"!?\[([^\]]*)\]\(([^)]+)\)", line):
+                target = match.group(2).strip()
+                if target.startswith(("http://", "https://", "mailto:")):
+                    continue
+                if target.startswith("#"):
+                    if target[1:] not in slugs:
+                        errors.append(f"{fname}:{idx}: broken anchor {target}")
+                else:
+                    path_part = target.partition("#")[0]
+                    if not (root / path_part).exists():
+                        errors.append(f"{fname}:{idx}: missing path {target}")
+    if errors:
+        for err in errors:
+            print(f"ERROR: {err}", file=sys.stderr)
+        return PythonQualityError.MARKDOWN_DOCS_FAILED
+    print(
+        f"[OK] Verified Markdown links, anchors, and CI badge across {len(ROOT_MARKDOWN_FILES)} file(s)."
+    )
     return PythonQualityError.OK
 
 
@@ -482,6 +575,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     cfg_rc = validate_configs(active_root)
     if cfg_rc != PythonQualityError.OK:
         return int(cfg_rc)
+
+    md_rc = verify_markdown_docs(active_root)
+    if md_rc != PythonQualityError.OK:
+        return int(md_rc)
 
     lint_rc = run_external_python_linters(active_root)
     return int(lint_rc)

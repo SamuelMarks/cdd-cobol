@@ -726,6 +726,21 @@ class TestCheckPythonQualityScript(unittest.TestCase):
         assert isinstance(doc_only_fn, ast.FunctionDef)
         self.assertIsNone(QUAL_MOD.first_executable_body_line(doc_only_fn))
 
+        self.assertTrue(
+            QUAL_MOD.param_is_documented(
+                "Summary.\n\nArgs:\n    alpha (int): v", "alpha"
+            )
+        )
+        self.assertTrue(
+            QUAL_MOD.param_is_documented("Summary.\n\n:param beta: v", "beta")
+        )
+        self.assertTrue(
+            QUAL_MOD.param_is_documented("Summary.\n\n@param[in] gamma v", "gamma")
+        )
+        self.assertFalse(
+            QUAL_MOD.param_is_documented("Summary.\n\nArgs:\n    other: v", "missing")
+        )
+
         with contextlib.redirect_stdout(io.StringIO()):
             rc, f_cnt, _ = QUAL_MOD.audit_python_ast(REPO_ROOT)
             self.assertEqual(rc, QUAL_MOD.PythonQualityError.OK)
@@ -756,6 +771,16 @@ class TestCheckPythonQualityScript(unittest.TestCase):
                         "        x: val",
                         '    """',
                         "    return x",
+                        "def missing_arg_doc(x: int, y: int) -> int:",
+                        '    """Summary.',
+                        "",
+                        "    Args:",
+                        "        x: val",
+                        "",
+                        "    Returns:",
+                        "        int",
+                        '    """',
+                        "    return x + y",
                     ]
                 ),
                 encoding="utf-8",
@@ -765,6 +790,62 @@ class TestCheckPythonQualityScript(unittest.TestCase):
                 self.assertEqual(
                     rc_bad, QUAL_MOD.PythonQualityError.DOC_OR_TYPE_AST_FAILED
                 )
+
+    def test_verify_markdown_docs_and_slugs(self) -> None:
+        """Verify `gh_slug` and `verify_markdown_docs` positive and negative cases."""
+        self.assertEqual(
+            QUAL_MOD.gh_slug("1. `cdd-cobol` [Link](README.md) & Sync!"),
+            "1-cdd-cobol-link--sync",
+        )
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(
+                QUAL_MOD.verify_markdown_docs(REPO_ROOT),
+                QUAL_MOD.PythonQualityError.OK,
+            )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            (root / "target.txt").write_text("ok" + LF, encoding="utf-8")
+            (root / "README.md").write_text(
+                LF.join(
+                    [
+                        "# Title",
+                        "",
+                        "[Ext](https://example.com) [Mail](mailto:a@b.c)",
+                        "[Good](#title) [BadAnchor](#missing-slug)",
+                        "[GoodFile](target.txt) [BadFile](missing.txt)",
+                        "```sh",
+                        "# Ignored heading inside code block",
+                        "[IgnoredLink](does_not_exist.txt)",
+                        "```",
+                    ]
+                )
+                + LF,
+                encoding="utf-8",
+            )
+            (root / "ARCHITECTURE.md").write_text(
+                LF.join(
+                    [
+                        "# Architecture",
+                        "```cobol",
+                        "# Unclosed code block",
+                    ]
+                )
+                + LF,
+                encoding="utf-8",
+            )
+            err_buf = io.StringIO()
+            with contextlib.redirect_stderr(err_buf):
+                self.assertEqual(
+                    QUAL_MOD.verify_markdown_docs(root),
+                    QUAL_MOD.PythonQualityError.MARKDOWN_DOCS_FAILED,
+                )
+            diag = err_buf.getvalue()
+            self.assertIn("missing CI & Release workflow badge", diag)
+            self.assertIn("broken anchor #missing-slug", diag)
+            self.assertIn("missing path missing.txt", diag)
+            self.assertIn("unclosed fenced code block", diag)
+            self.assertIn("USAGE.md: missing root documentation file", diag)
 
     def test_validate_configs_and_external_linters(self) -> None:
         """Verify JSON/YAML config validation and Ruff/mypy execution branches."""
@@ -1044,6 +1125,19 @@ class TestCheckPythonQualityScript(unittest.TestCase):
                 contextlib.redirect_stdout(io.StringIO()),
                 contextlib.redirect_stderr(io.StringIO()),
             ):
+                self.assertEqual(
+                    QUAL_MOD.main(["--root", str(root)]),
+                    int(QUAL_MOD.PythonQualityError.MARKDOWN_DOCS_FAILED),
+                )
+
+                (root / "README.md").write_text(
+                    f"# Title{LF}{LF}{QUAL_MOD.README_CI_BADGE}{LF}",
+                    encoding="utf-8",
+                )
+                (root / "ARCHITECTURE.md").write_text(
+                    f"# Architecture{LF}", encoding="utf-8"
+                )
+                (root / "USAGE.md").write_text(f"# Usage{LF}", encoding="utf-8")
                 self.assertEqual(QUAL_MOD.main(["--root", str(root)]), 0)
 
                 (root / "bad.json").write_text("{bad", encoding="utf-8")
